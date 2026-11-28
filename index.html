@@ -1,0 +1,1251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Minute Taker</title>
+<meta name="theme-color" content="#1F6F5C">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+/* Layout: one working column. Top: recording bar. Then meeting, recorder + speakers, transcript, minutes, past meetings. */
+:root{
+  --bg:#F3F4F1; --surface:#FFFFFF; --sunk:#E9EBE6; --ink:#1D2321; --muted:#5E6762; --line:#D6DAD3;
+  --accent:#1F6F5C; --accent-ink:#FFFFFF; --accent-soft:#DCEDE7; --rec:#C8372D; --rec-soft:#F7DEDB; --warn:#8A5A00; --warn-soft:#F6EBCF;
+  --f-body:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Noto Sans Malayalam",sans-serif;
+  --f-mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#141917; --surface:#1C2220; --sunk:#111513; --ink:#E7ECE9; --muted:#9AA5A0; --line:#2E3733;
+  --accent:#5FC1A6; --accent-ink:#0D1A16; --accent-soft:#1E3A32; --rec:#F07064; --rec-soft:#3D1F1C; --warn:#E8BD5F; --warn-soft:#3A2F17; color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.55;
+  padding-left:max(14px,env(safe-area-inset-left,0px));padding-right:max(14px,env(safe-area-inset-right,0px));
+  padding-top:calc(14px + env(safe-area-inset-top,0px));padding-bottom:calc(60px + env(safe-area-inset-bottom,0px))}
+[hidden]{display:none!important}
+.wrap{max-width:780px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+h1,h2,h3{margin:0;line-height:1.2}
+h1{font-size:1.45rem;letter-spacing:-.01em}
+h2{font-size:1.05rem}
+h3{font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.sub{color:var(--muted);margin:2px 0 0;font-size:.9rem}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:560px){.grid{grid-template-columns:1fr}}
+.full{grid-column:1/-1}
+label{display:flex;flex-direction:column;gap:4px;font-size:.8rem;font-weight:600;color:var(--muted);min-width:0}
+label.check{flex-direction:row;align-items:flex-start;gap:8px;font-weight:500;color:var(--ink);font-size:.9rem}
+label.check input{width:auto;margin-top:3px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 11px;width:100%;min-width:0}
+textarea{resize:vertical;min-height:120px}
+button{font:inherit;font-weight:600;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:9px 13px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.danger{color:var(--rec);border-color:var(--rec)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.spacer{flex:1}
+.note{font-size:.86rem;border-radius:8px;padding:10px 12px;background:var(--warn-soft);border:1px solid var(--line)}
+.note b{color:var(--warn)}
+
+/* recording bar */
+.recbar{position:fixed;left:0;right:0;top:0;z-index:30;background:var(--rec);color:#fff;font-weight:600;font-size:.9rem;
+  padding:calc(6px + env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) 6px max(14px,env(safe-area-inset-left,0px));
+  display:flex;gap:10px;align-items:center}
+.recbar .blink{width:10px;height:10px;border-radius:50%;background:#fff;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.2}}
+@media (prefers-reduced-motion:reduce){.recbar .blink{animation:none}}
+body.recording{padding-top:calc(48px + env(safe-area-inset-top,0px))}
+
+/* recorder */
+.recorder{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.recbtn{width:72px;height:72px;border-radius:50%;border:3px solid var(--rec);background:var(--surface);display:grid;place-items:center;padding:0;flex:none}
+.recbtn .dot{width:30px;height:30px;border-radius:50%;background:var(--rec)}
+.recbtn.on{background:var(--rec-soft)} .recbtn.on .dot{width:24px;height:24px;border-radius:5px}
+.timer{font-family:var(--f-mono);font-size:1.6rem;font-variant-numeric:tabular-nums}
+.status{color:var(--muted);font-size:.88rem}
+.interim{font-style:italic;color:var(--muted);min-height:1.4em;font-size:.92rem}
+
+/* speakers */
+.speakers{display:flex;gap:6px;flex-wrap:wrap}
+.spk{border-radius:999px;padding:7px 12px;font-weight:600;font-size:.88rem;border:2px solid transparent;background:var(--sunk)}
+.spk[aria-pressed="true"]{border-color:var(--ink);background:var(--surface)}
+.spk .sw{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:1px}
+
+/* transcript */
+.lines{display:flex;flex-direction:column;gap:2px;max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:6px}
+.line{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding:6px 6px;border-radius:6px}
+.line:hover{background:var(--surface)}
+.line .ts{font-family:var(--f-mono);font-size:.76rem;color:var(--muted);font-variant-numeric:tabular-nums;padding-top:2px}
+.line .who{font-weight:700;font-size:.82rem;border:0;background:none;padding:0;text-align:left;cursor:pointer}
+.line .txt{grid-column:2;outline:none;white-space:pre-wrap;word-break:break-word;min-width:0}
+.line .txt:focus{background:var(--surface);box-shadow:0 0 0 2px var(--accent-soft);border-radius:4px}
+.empty{color:var(--muted);text-align:center;padding:22px 8px;font-size:.9rem}
+
+/* minutes */
+.md{line-height:1.6;overflow-wrap:anywhere}
+.md h1{font-size:1.3rem;margin:.3em 0} .md h2{font-size:1.08rem;margin:1em 0 .3em} .md h3{font-size:.95rem;margin:.9em 0 .3em;text-transform:none;letter-spacing:0;color:var(--ink)}
+.md p{margin:.4em 0} .md ul,.md ol{margin:.3em 0;padding-left:22px}
+.md .tw{overflow-x:auto} .md table{border-collapse:collapse;width:100%;font-size:.88rem;margin:.5em 0}
+.md th,.md td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.md th{background:var(--sunk)}
+.md hr{border:0;border-top:1px solid var(--line);margin:1em 0}
+.steps{margin:0;padding-left:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:.92rem}
+
+/* auto speakers */
+.autobox{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--accent-soft)}
+.chip{display:inline-block;font-size:.7rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:1px 7px;border-radius:999px;background:var(--surface);color:var(--accent);vertical-align:1px}
+.bar{height:6px;border-radius:3px;background:var(--surface);overflow:hidden}
+.bar span{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+.line.pending .who{opacity:.45}
+.line .who .q{font-weight:400;opacity:.7}
+.spk.listening{box-shadow:0 0 0 3px var(--accent-soft)}
+
+.steps2{margin:6px 0;padding-left:20px;font-size:.9rem;display:flex;flex-direction:column;gap:4px}
+details summary{cursor:pointer;padding:4px 0}
+details[open] summary{margin-bottom:6px}
+a{color:var(--accent)}
+
+/* past */
+.past{display:flex;flex-direction:column;gap:6px}
+.past button{display:flex;flex-direction:column;align-items:stretch;gap:2px;text-align:left;font-weight:500}
+.past .t{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.past small{color:var(--muted);font-family:var(--f-mono);white-space:nowrap}
+.past .snip{color:var(--muted);font-size:.84rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* dialog */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;display:grid;place-items:center;padding:16px}
+.dialog{background:var(--surface);color:var(--ink);border-radius:14px;padding:18px;max-width:440px;width:100%;display:flex;flex-direction:column;gap:12px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:8px;font-size:.88rem;z-index:50;max-width:90vw}
+
+/* print: only the minutes */
+@media print{
+  body{background:#fff;color:#000;padding:0}
+  body > *:not(#printArea){display:none!important}
+  #printArea{display:block!important}
+  .md th{background:#eee}
+}
+#printArea{display:none}
+</style>
+</head>
+<body>
+<div class="recbar" id="recbar" hidden role="status"><span class="blink"></span><span>Recording in progress</span><span class="spacer"></span><span id="recbarTime">00:00:00</span></div>
+
+<div class="wrap">
+  <header class="row">
+    <div>
+      <h1>Minute Taker</h1>
+      <p class="sub">Free meeting recorder · English, Malayalam &amp; Manglish</p>
+    </div>
+    <span class="spacer"></span>
+    <button id="newBtn">New meeting</button>
+  </header>
+
+  <div class="note" id="noSpeech" hidden><b>Live transcript isn't supported in this browser.</b> Open this app in <b>Google Chrome</b> on Android or a computer. You can still type or paste the transcript below.</div>
+
+  <section class="panel" aria-label="Meeting details">
+    <div class="grid">
+      <label class="full">Meeting title<input id="mTitle" type="text" placeholder="e.g. Site coordination – Kakkanad villa"></label>
+      <label>Date<input id="mDate" type="date"></label>
+      <label>Start time<input id="mTime" type="time"></label>
+      <label>Spoken language
+        <select id="mLang">
+          <option value="ml-IN">Malayalam (മലയാളം) — best for Manglish</option>
+          <option value="en-IN">English (India)</option>
+          <option value="en-GB">English (UK)</option>
+          <option value="en-US">English (US)</option>
+          <option value="hi-IN">Hindi</option><option value="ta-IN">Tamil</option>
+          <option value="ar-SA">Arabic</option>
+        </select>
+      </label>
+      <label>Place<input id="mPlace" type="text" placeholder="Office / site / online"></label>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Recorder">
+    <div class="recorder">
+      <button class="recbtn" id="recBtn" aria-label="Start recording"><span class="dot"></span></button>
+      <div style="display:flex;flex-direction:column;min-width:0;flex:1">
+        <span class="timer" id="timer">00:00:00</span>
+        <span class="status" id="recStatus">Tap the red button to start.</span>
+      </div>
+    </div>
+    <div class="interim" id="interim" aria-live="polite"></div>
+    <label class="check"><input type="checkbox" id="saveAudio"> <span>Also save the audio on this phone <span class="status" id="audioHint"></span></span></label>
+
+    <div class="autobox">
+      <label class="check"><input type="checkbox" id="autoSpk"> <span><b>Detect speakers automatically</b> (free, runs on this phone) <span class="chip" id="vmState">beta</span></span></label>
+      <div class="status" id="vmStatus">Off: you tap who is speaking.</div>
+      <div class="bar" id="vmBar" hidden><span id="vmBarFill"></span></div>
+      <label id="strictRow" hidden>Voice match strictness: <span id="strictVal"></span>
+        <input type="range" id="strict" min="0.70" max="0.95" step="0.01" value="0.84">
+        <span class="status">Lower if one person keeps becoming two speakers. Higher if different people get mixed together.</span>
+      </label>
+    </div>
+
+    <div class="row"><h3 id="spkHead">Who is speaking now?</h3><span class="spacer"></span><button id="addSpk">+ Add speaker</button></div>
+    <div class="speakers" id="speakers"></div>
+    <p class="status" style="margin:0" id="spkHelp">Tap the person who starts talking. New lines get their name. Long-press (or double-tap) a name to rename it everywhere.</p>
+  </section>
+
+  <section class="panel" aria-label="Transcribe a recording">
+    <h2>Transcribe a recording <span class="chip">free · Google Gemini</span></h2>
+    <p class="status" style="margin:0">Upload a meeting recording (from this app or any voice recorder). Every word is written out in Malayalam script and English, as spoken, with speakers and times.</p>
+
+    <details id="gemSetup">
+      <summary><b>Setup</b> <span class="status" id="gemKeyState">needs a free key</span></summary>
+      <ol class="steps2">
+        <li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> in Chrome and sign in with your Google account.</li>
+        <li>Tap <b>Create API key</b> and copy it.</li>
+        <li>Paste it here and tap <b>Save key</b>. It is kept only on this phone.</li>
+      </ol>
+      <div class="row"><input id="gemKey" type="password" placeholder="Paste your Gemini API key" autocomplete="off" style="flex:1;min-width:200px"><button id="gemSave" class="primary">Save key</button></div>
+      <label>AI model<select id="gemModel"><option value="">Save the key first</option></select></label>
+      <p class="status" style="margin:0">Free plan: about 20 parts (2 hours) a day on Flash, more on Flash-Lite (a bit less accurate). On the free plan Google may use the audio to improve its products; don't use it for confidential meetings.</p>
+    </details>
+
+    <div class="row">
+      <input type="file" id="gemFile" accept="audio/*,video/*,.m4a,.mp3,.wav,.webm,.ogg,.aac,.amr,.3gp" hidden>
+      <button id="gemPick" class="primary">Choose recording…</button>
+      <button id="gemUseRec" hidden>Use this meeting's recorded audio</button>
+      <button id="gemResume" hidden>Continue transcribing</button>
+      <button id="gemStop" class="danger" hidden>Stop</button>
+    </div>
+    <div class="bar" id="gemBar" hidden><span id="gemBarFill"></span></div>
+    <div class="status" id="gemStatus" aria-live="polite"></div>
+  </section>
+
+  <section class="panel" aria-label="Transcript">
+    <div class="row"><h2>Transcript</h2><span class="status" id="wcount"></span><span class="spacer"></span>
+      <button id="addLineBtn">+ Add line</button></div>
+    <div class="lines" id="lines"></div>
+    <p class="status" style="margin:0">Tap any text to correct it. Tap a speaker name on a line to change who said it.</p>
+    <div class="row" id="audioRow" hidden>
+      <audio id="player" controls style="width:100%;max-width:420px"></audio>
+      <button id="dlAudio">Download audio</button>
+      <button id="delAudio" class="danger">Delete audio</button>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Minutes">
+    <h2>Minutes (free, using the Claude app)</h2>
+    <ol class="steps">
+      <li><button class="primary" id="copyPrompt">1. Copy transcript for Claude</button></li>
+      <li><button id="openClaude">2. Open Claude</button> and paste into a new chat, then send.</li>
+      <li>3. Copy Claude's whole reply and paste it here:</li>
+    </ol>
+    <textarea id="minutesIn" placeholder="Paste Claude's minutes here…"></textarea>
+    <div class="row">
+      <label class="check" style="margin-right:auto"><input type="checkbox" id="withTranscript"> <span>Include transcript in exports</span></label>
+    </div>
+    <div class="row">
+      <button id="shareBtn" class="primary">Share (WhatsApp / email)</button>
+      <button id="wordBtn">Word file</button>
+      <button id="pdfBtn">PDF</button>
+      <button id="copyMin">Copy</button>
+    </div>
+    <div id="minutesOut" class="md"></div>
+  </section>
+
+  <section class="panel" aria-label="Past meetings">
+    <div class="row"><h2>Past meetings</h2></div>
+    <input id="search" type="search" placeholder="Search all meetings (names, words, decisions)…">
+    <div class="past" id="past"></div>
+  </section>
+
+  <p class="status" style="text-align:center">Everything is saved on this device only, a few seconds after each change. Clearing Chrome's site data deletes it, so export the important ones.</p>
+</div>
+
+<div id="printArea"></div>
+
+<div class="scrim" id="consent" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="cTitle">
+    <h2 id="cTitle">Before you record</h2>
+    <p style="margin:0">Tell everyone in the room that this meeting is being recorded and transcribed. Start only if they agree.</p>
+    <label class="check"><input type="checkbox" id="cOk"> <span>Everyone present knows and agrees.</span></label>
+    <p class="status" style="margin:0">Keep the phone on the table near the middle and keep this screen open. The screen will stay awake while recording.</p>
+    <div class="row"><span class="spacer"></span><button id="cCancel">Cancel</button><button class="primary" id="cGo" disabled>Start recording</button></div>
+  </div>
+</div>
+
+<div class="scrim" id="renameDlg" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="rTitle">
+    <h2 id="rTitle">Rename speaker</h2>
+    <input id="rName" type="text" aria-label="Speaker name">
+    <div class="row"><button id="rDelete" class="danger">Remove</button><span class="spacer"></span><button id="rCancel">Cancel</button><button class="primary" id="rSave">Save</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const COLORS = ["#1F6F5C","#C8372D","#3557C4","#B5651D","#7A3EA8","#0E8A9A","#A8326B","#5B7A1F","#6B5B4B","#D19A00","#2F4F4F","#C0507A"];
+const isAndroid = /Android/i.test(navigator.userAgent);
+
+/* ---------------- storage (IndexedDB) ---------------- */
+let dbP = null;
+function db(){
+  if (dbP) return dbP;
+  dbP = new Promise((res, rej) => {
+    const r = indexedDB.open("minute-taker", 1);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore("meetings", {keyPath:"id"});
+      const c = d.createObjectStore("chunks", {keyPath:"k", autoIncrement:true});
+      c.createIndex("mid", "mid");
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return dbP;
+}
+async function tx(store, mode, fn){
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(store, mode); const s = t.objectStore(store);
+    const out = fn(s);
+    t.oncomplete = () => res(out && out.result !== undefined ? out.result : out);
+    t.onerror = () => rej(t.error);
+  });
+}
+const putMeeting = m => tx("meetings","readwrite", s => s.put(m));
+const getAllMeetings = () => tx("meetings","readonly", s => s.getAll());
+const delMeeting = id => tx("meetings","readwrite", s => s.delete(id));
+const addChunk = (mid, seq, blob) => tx("chunks","readwrite", s => s.add({mid, seq, blob}));
+async function getChunks(mid){
+  const all = await tx("chunks","readonly", s => s.index("mid").getAll(mid));
+  return (all||[]).sort((a,b)=>a.seq-b.seq);
+}
+async function delChunks(mid){
+  const d = await db();
+  return new Promise((res,rej)=>{
+    const t = d.transaction("chunks","readwrite"); const ix = t.objectStore("chunks").index("mid");
+    ix.openCursor(IDBKeyRange.only(mid)).onsuccess = e => { const c = e.target.result; if (c){ c.delete(); c.continue(); } };
+    t.oncomplete = res; t.onerror = () => rej(t.error);
+  });
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
+
+/* ---------------- meeting state ---------------- */
+let cur = null, meetings = [];
+function fresh(){
+  const now = new Date();
+  return { id:"m"+Date.now(), title:"", date: now.toISOString().slice(0,10), time: now.toTimeString().slice(0,5),
+    place:"", lang: localStorageGet("lang") || "ml-IN",
+    speakers:[{id:1,name:"Speaker 1"},{id:2,name:"Speaker 2"}], currentSpk:1,
+    lines:[], duration:0, minutes:"", hasAudio:false, audioMime:"", updated:Date.now() };
+}
+function localStorageGet(k){ try { return localStorage.getItem("mt-"+k); } catch(e){ return null; } }
+function localStorageSet(k,v){ try { localStorage.setItem("mt-"+k, v); } catch(e){} }
+
+let saveT = null;
+function save(){ cur.updated = Date.now(); clearTimeout(saveT); saveT = setTimeout(flush, 1500); }
+async function flush(){
+  clearTimeout(saveT);
+  try { await putMeeting(JSON.parse(JSON.stringify(cur))); } catch(e){ toast("Couldn't save on this device. Is storage full?"); }
+  const i = meetings.findIndex(m => m.id === cur.id); if (i>=0) meetings[i] = cur; else meetings.unshift(cur);
+  renderPast();
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && cur) flush(); });
+window.addEventListener("pagehide", () => { if (cur) flush(); });
+
+function load(m){
+  cur = m; voice.teachId = null; voice.lastSpk = null; voice.emb.clear();
+  $("mTitle").value = m.title; $("mDate").value = m.date; $("mTime").value = m.time; $("mPlace").value = m.place; $("mLang").value = m.lang;
+  $("minutesIn").value = m.minutes || "";
+  $("timer").textContent = fmtH(m.duration);
+  renderSpeakers(); renderLines(); renderMinutes(); renderAudio(); renderPast(); gemUI();
+}
+["mTitle","mDate","mTime","mPlace","mLang"].forEach(id => $(id).addEventListener("input", () => {
+  cur.title=$("mTitle").value; cur.date=$("mDate").value; cur.time=$("mTime").value; cur.place=$("mPlace").value; cur.lang=$("mLang").value;
+  localStorageSet("lang", cur.lang);
+  if (recognizing && rec) { rec.lang = cur.lang; try { rec.stop(); } catch(e){} } // restarts in the new language
+  save();
+}));
+$("newBtn").addEventListener("click", async () => { if (running) return toast("Stop recording first."); await flush(); load(fresh()); window.scrollTo(0,0); $("mTitle").focus(); });
+
+/* ---------------- helpers ---------------- */
+const pad = n => String(Math.floor(n)).padStart(2,"0");
+const fmtH = s => pad(s/3600)+":"+pad(s%3600/60)+":"+pad(s%60);
+const fmtTs = s => s >= 3600 ? fmtH(s) : pad(s/60)+":"+pad(s%60);
+const spkName = id => (cur.speakers.find(s=>s.id===id)||{name:"Unknown"}).name;
+const spkColor = id => COLORS[(id-1) % COLORS.length];
+function el(tag, attrs, text){ const e = document.createElement(tag); if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]); if (text!=null) e.textContent = text; return e; }
+let toastT=null;
+function toast(msg){ const t=$("toast"); t.textContent=msg; t.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>t.hidden=true, 2800); }
+
+/* ---------------- speakers ---------------- */
+function renderSpeakers(){
+  const box = $("speakers"); box.textContent = "";
+  cur.speakers.forEach(s => {
+    const b = el("button", {class:"spk" + (voice.on && s.id===voice.lastSpk ? " listening" : ""), "aria-pressed": String(s.id===cur.currentSpk)});
+    const sw = el("span", {class:"sw"}); sw.style.background = spkColor(s.id);
+    b.append(sw, document.createTextNode(s.name + (voice.on && s.vp ? " ✓" : "")));
+    b.addEventListener("click", () => {
+      cur.currentSpk = s.id; forceNewLine = true;
+      if (voice.on && running) { voice.teach(s.id); toast("Learning " + s.name + "'s voice from what they say next"); }
+      renderSpeakers(); save();
+    });
+    b.addEventListener("dblclick", () => openRename(s.id));
+    let lp=null;
+    b.addEventListener("touchstart", () => { lp = setTimeout(()=>{ lp=null; openRename(s.id); }, 600); }, {passive:true});
+    ["touchend","touchmove","touchcancel"].forEach(ev => b.addEventListener(ev, () => { if (lp) clearTimeout(lp); }, {passive:true}));
+    b.addEventListener("contextmenu", e => e.preventDefault());
+    box.appendChild(b);
+  });
+}
+$("addSpk").addEventListener("click", () => {
+  const id = Math.max(0, ...cur.speakers.map(s=>s.id)) + 1;
+  cur.speakers.push({id, name:"Speaker "+id}); cur.currentSpk = id; forceNewLine = true; renderSpeakers(); save();
+});
+let renameId = null;
+function openRename(id){ renameId = id; voice.teachId = null; $("rName").value = spkName(id); $("renameDlg").hidden = false; setTimeout(()=>$("rName").select(), 50); }
+$("rCancel").addEventListener("click", () => $("renameDlg").hidden = true);
+$("rSave").addEventListener("click", () => {
+  const n = $("rName").value.trim(); if (!n) return;
+  const sp = cur.speakers.find(s=>s.id===renameId); sp.name = n; $("renameDlg").hidden = true;
+  const remembered = voice.remember(sp);
+  renderSpeakers(); renderLines(); save();
+  toast(remembered ? "Renamed. The app will recognise " + n + " in future meetings too." : "Renamed on every line");
+});
+$("rName").addEventListener("keydown", e => { if (e.key==="Enter") $("rSave").click(); });
+$("rDelete").addEventListener("click", () => {
+  if (cur.lines.some(l => l.spk === renameId)) { toast("This speaker has lines. Rename instead, or move their lines first."); return; }
+  if (cur.speakers.length <= 1) return;
+  cur.speakers = cur.speakers.filter(s => s.id !== renameId);
+  if (cur.currentSpk === renameId) cur.currentSpk = cur.speakers[0].id;
+  $("renameDlg").hidden = true; renderSpeakers(); save();
+});
+
+/* ---------------- transcript lines ---------------- */
+function lineNode(l){
+  const row = el("div", {class:"line", "data-id": l.id});
+  row.appendChild(el("span", {class:"ts"}, fmtTs(l.t)));
+  if (l.pending) row.classList.add("pending");
+  const who = el("button", {class:"who", title:"Change speaker"});
+  paintWho(who, l);
+  who.addEventListener("click", () => {
+    const ids = cur.speakers.map(s=>s.id); const i = ids.indexOf(l.spk);
+    l.spk = ids[(i+1) % ids.length]; l.unsure = false; paintWho(who, l); save();
+    voice.relearn(); // your correction teaches the app this voice
+  });
+  row.appendChild(who);
+  const txt = el("div", {class:"txt", contenteditable:"true", spellcheck:"false"}, l.text);
+  txt.addEventListener("input", () => { l.text = txt.textContent; save(); });
+  txt.addEventListener("blur", () => { if (!l.text.trim()) { cur.lines = cur.lines.filter(x=>x!==l); row.remove(); save(); countWords(); } });
+  row.appendChild(txt);
+  return row;
+}
+function paintWho(who, l){
+  who.textContent = spkName(l.spk);
+  if (l.unsure) who.appendChild(el("span", {class:"q"}, " ?"));
+  who.style.color = spkColor(l.spk);
+}
+function refreshLine(l){
+  const row = $("lines").querySelector('[data-id="'+l.id+'"]'); if (!row) return;
+  row.classList.toggle("pending", !!l.pending);
+  paintWho(row.querySelector(".who"), l);
+  const t = row.querySelector(".txt"); if (document.activeElement !== t) t.textContent = l.text;
+}
+function renderLines(){
+  const box = $("lines"); box.textContent = "";
+  if (!cur.lines.length) box.appendChild(el("div", {class:"empty"}, "Your transcript appears here as people speak."));
+  cur.lines.forEach(l => box.appendChild(lineNode(l)));
+  countWords();
+}
+function countWords(){
+  const n = cur.lines.reduce((a,l)=> a + (l.text.trim() ? l.text.trim().split(/\s+/).length : 0), 0);
+  $("wcount").textContent = n ? n + " words · " + cur.lines.length + " lines" : "";
+}
+let forceNewLine = false, lastFinalAt = 0;
+function addSpeech(text){
+  text = text.trim(); if (!text) return;
+  if (voice.on && voice.ready) return voice.addUtterance(text);
+  const t = Math.floor(elapsed());
+  const last = cur.lines[cur.lines.length-1];
+  const now = Date.now();
+  const box = $("lines");
+  if (last && !forceNewLine && last.spk === cur.currentSpk && now - lastFinalAt < 8000 && last.text.length < 400) {
+    last.text += " " + text;
+    const node = box.querySelector('[data-id="'+last.id+'"] .txt'); if (node && document.activeElement !== node) node.textContent = last.text;
+  } else {
+    if (!cur.lines.length) box.textContent = "";
+    const l = {id:"l"+now+Math.random().toString(36).slice(2,6), t, spk: cur.currentSpk, text};
+    cur.lines.push(l); box.appendChild(lineNode(l));
+  }
+  forceNewLine = false; lastFinalAt = now;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+  countWords(); save();
+}
+$("addLineBtn").addEventListener("click", () => {
+  const l = {id:"l"+Date.now(), t: Math.floor(running ? elapsed() : cur.duration), spk: cur.currentSpk, text:" "};
+  if (!cur.lines.length) $("lines").textContent = "";
+  cur.lines.push(l); const n = lineNode(l); $("lines").appendChild(n); n.querySelector(".txt").focus(); save();
+});
+
+/* ---------------- recording: speech + audio ---------------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) $("noSpeech").hidden = false;
+let rec = null, running = false, recognizing = false, startedAt = 0, baseDur = 0, tick = null, wake = null;
+let mediaRec = null, stream = null, seq = 0, lastFinal = "";
+const elapsed = () => baseDur + (running ? (Date.now() - startedAt)/1000 : 0);
+
+$("audioHint").textContent = isAndroid ? "(on some Android phones this stops the live transcript; test it once)" : "";
+$("saveAudio").checked = (localStorageGet("audio") ?? (isAndroid ? "0" : "1")) === "1";
+$("saveAudio").addEventListener("change", () => localStorageSet("audio", $("saveAudio").checked ? "1":"0"));
+
+$("recBtn").addEventListener("click", () => {
+  if (running) return stopAll();
+  $("cOk").checked = false; $("cGo").disabled = true; $("consent").hidden = false;
+});
+$("cOk").addEventListener("change", () => $("cGo").disabled = !$("cOk").checked);
+$("cCancel").addEventListener("click", () => $("consent").hidden = true);
+$("cGo").addEventListener("click", () => { $("consent").hidden = true; startAll(); });
+
+async function startAll(){
+  if (!SR && !$("saveAudio").checked) { toast("This browser can't transcribe. Open in Google Chrome."); return; }
+  running = true; startedAt = Date.now(); baseDur = cur.duration || 0; lastFinal = ""; forceNewLine = true;
+  if (!cur.time) { cur.time = new Date().toTimeString().slice(0,5); $("mTime").value = cur.time; }
+  setUI(true, "Starting the microphone…");
+  tick = setInterval(() => { const s = fmtH(elapsed()); $("timer").textContent = s; $("recbarTime").textContent = s; checkConflict(); }, 500);
+  grabWake();
+  lastResultAt = Date.now(); warnedConflict = false;
+  if ($("saveAudio").checked || voice.on) {
+    try { stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true, noiseSuppression:true, autoGainControl:true}}); }
+    catch(e) { stream = null; toast("Microphone not available for audio saving / voice detection."); }
+  }
+  if (stream && $("saveAudio").checked) await startAudio();
+  if (stream && voice.on) voice.startCapture(stream);
+  if (SR) startSpeech(); else setUI(true, "Saving audio only (no live transcript in this browser).");
+}
+let lastResultAt = 0, warnedConflict = false;
+function checkConflict(){
+  // Some Android phones can't give the microphone to both the live transcript and the app at once.
+  if (!running || !stream || warnedConflict) return;
+  if (Date.now() - lastResultAt > 30000 && voice.heardSpeechSince(lastResultAt)) {
+    warnedConflict = true;
+    $("recStatus").textContent = "No live text for 30 seconds although there is sound. Your phone may not share the microphone: stop, untick 'Detect speakers automatically' and 'save audio', and start again.";
+  }
+}
+function stopAll(){
+  running = false; cur.duration = elapsed(); clearInterval(tick); releaseWake();
+  flushInterim(); committedPart = "";
+  try { rec && rec.stop(); } catch(e){}
+  if (mediaRec && mediaRec.state !== "inactive") { try { mediaRec.stop(); } catch(e){} }
+  voice.stopCapture();
+  if (stream && !mediaRec) { stream.getTracks().forEach(t=>t.stop()); stream = null; }
+  setUI(false, "Stopped. Tap the red button to continue this meeting.");
+  $("interim").textContent = ""; save(); flush();
+}
+function setUI(on, msg){
+  $("recBtn").classList.toggle("on", on); $("recBtn").setAttribute("aria-label", on ? "Stop recording" : "Start recording");
+  $("recbar").hidden = !on; document.body.classList.toggle("recording", on);
+  if (msg) $("recStatus").textContent = msg;
+}
+
+function startSpeech(){
+  rec = new SR();
+  rec.lang = cur.lang; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+  rec.onstart = () => { recognizing = true; setUI(true, "Listening in " + $("mLang").selectedOptions[0].textContent.split(" —")[0] + "…"); };
+  rec.onresult = e => {
+    let interim = ""; lastResultAt = Date.now();
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i]; const txt = r[0].transcript;
+      if (r.isFinal) commitText(txt);
+      else { interim += txt; voice.markStart(); }
+    }
+    setInterim(interim);
+  };
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") { setUI(false, "Microphone blocked. Allow it in Chrome's site settings."); running && stopAll(); }
+    else if (e.error === "network") $("recStatus").textContent = "No internet: live transcript paused. It resumes when you're back online." + (mediaRec ? " Audio is still being saved." : "");
+    else if (e.error === "language-not-supported") { $("recStatus").textContent = "This language isn't supported here. Choose another."; }
+    else if (e.error === "audio-capture") $("recStatus").textContent = "Microphone busy. If 'save audio' is on, turn it off and restart.";
+  };
+  rec.onend = () => {
+    recognizing = false;
+    flushInterim();            // keep words Chrome heard but never finished
+    lastFinal = "";
+    if (running) restartSpeech(); // Chrome stops after silences: start again at once
+  };
+  try { rec.start(); } catch(e){}
+}
+
+/* Words Chrome shows greyed-out (unfinished) are kept if Chrome stops or goes quiet without finishing them. */
+let pendingInterim = "", interimSince = 0, committedPart = "", lastFinalAt2 = 0;
+function setInterim(t){
+  t = t.trim();
+  if (t !== pendingInterim) { pendingInterim = t; interimSince = Date.now(); }
+  $("interim").textContent = t;
+}
+function flushInterim(){
+  if (!pendingInterim) return;
+  const t = pendingInterim; pendingInterim = ""; $("interim").textContent = "";
+  let add = t;
+  if (committedPart && add.toLowerCase().startsWith(committedPart.toLowerCase())) add = add.slice(committedPart.length);
+  if (add.trim()) addSpeech(add);
+  committedPart = t;
+}
+function commitText(txt){
+  let add = txt.trim(); if (!add) return;
+  // part of this sentence may already be saved from an unfinished guess
+  if (committedPart) {
+    if (add.toLowerCase().startsWith(committedPart.toLowerCase())) add = add.slice(committedPart.length).trim();
+    committedPart = "";
+  }
+  // Android sometimes repeats the whole previous sentence before the new words: drop only a real repeat
+  if (lastFinal.length >= 12 && add.toLowerCase().startsWith(lastFinal.toLowerCase())) add = add.slice(lastFinal.length).trim();
+  else if (add.toLowerCase() === lastFinal.toLowerCase() && Date.now() - lastFinalAt2 < 3000) add = "";
+  lastFinal = txt.trim(); lastFinalAt2 = Date.now();
+  pendingInterim = ""; $("interim").textContent = "";
+  if (add) addSpeech(add);
+}
+function restartSpeech(tries = 0){
+  if (!running) return;
+  try { rec.lang = cur.lang; rec.start(); }
+  catch(e) { if (tries < 20) setTimeout(() => restartSpeech(tries + 1), 100); }
+}
+// an unfinished guess that hasn't changed for 4 s is saved, in case Chrome never finishes it
+setInterval(() => { if (running && pendingInterim && Date.now() - interimSince > 4000) flushInterim(); }, 1000);
+
+async function startAudio(){
+  try {
+    const mime = ["audio/webm;codecs=opus","audio/mp4","audio/webm"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || "";
+    mediaRec = new MediaRecorder(stream, mime ? {mimeType:mime, audioBitsPerSecond:32000} : undefined);
+    cur.audioMime = mediaRec.mimeType || mime || "audio/webm"; cur.hasAudio = true;
+    const existing = await getChunks(cur.id); seq = existing.length ? existing[existing.length-1].seq + 1 : 0;
+    if (existing.length) toast("Continuing: new audio is saved as a separate part.");
+    mediaRec.ondataavailable = ev => { if (ev.data && ev.data.size) addChunk(cur.id, seq++, ev.data).catch(()=>toast("Phone storage is full: audio stopped saving.")); };
+    mediaRec.onstop = () => { stream && stream.getTracks().forEach(t=>t.stop()); stream = null; mediaRec = null; renderAudio(); };
+    mediaRec.start(5000); // a piece every 5 seconds, saved straight away
+    save();
+  } catch(e) { toast("Couldn't save audio: microphone not available."); }
+}
+async function grabWake(){ try { wake = await navigator.wakeLock?.request("screen"); } catch(e){ wake = null; } }
+function releaseWake(){ try { wake && wake.release(); } catch(e){} wake = null; }
+document.addEventListener("visibilitychange", () => { if (running && document.visibilityState === "visible") grabWake(); });
+
+/* ---------------- automatic speaker detection (on this phone) ----------------
+   How it works: the app keeps the last 40 s of microphone sound. Each time the live
+   transcript finishes a sentence, it takes the sound of that sentence and turns it into
+   a "voice fingerprint" (512 numbers) with a small AI model running inside the browser.
+   It compares that fingerprint with each known speaker's average fingerprint:
+   close enough -> same person; not close to anyone -> a new speaker. */
+const VOICE_LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
+const VOICE_MODEL = "Xenova/wavlm-base-plus-sv";
+const SRATE = 16000, BUF_SEC = 40;
+const dot = (a,b) => { let s=0; for (let i=0;i<a.length;i++) s+=a[i]*b[i]; return s; };
+const norm = v => { const n = Math.sqrt(dot(v,v)) || 1; return v.map(x=>x/n); };
+
+const voice = {
+  on:false, ready:false, loading:false, thr:0.84, lastSpk:null, teachId:null,
+  ctx:null, src:null, node:null, ring:new Float32Array(SRATE*BUF_SEC), total:0, uttStart:null, frac:0, loud:[],
+  queue:Promise.resolve(), emb:new Map(), people:[],
+
+  status(msg, state){ $("vmStatus").textContent = msg; if (state) $("vmState").textContent = state; },
+
+  worker:null, jobs:new Map(), jobId:0,
+  startWorker(){
+    const src = `
+      let processor, model;
+      self.onmessage = async (ev) => {
+        const m = ev.data;
+        try {
+          if (m.type === "load") {
+            const T = await import(${JSON.stringify(VOICE_LIB)});
+            T.env.allowLocalModels = false;
+            processor = await T.AutoProcessor.from_pretrained(${JSON.stringify(VOICE_MODEL)});
+            model = await T.AutoModel.from_pretrained(${JSON.stringify(VOICE_MODEL)}, { dtype: "q8", progress_callback: p => {
+              if (p.status === "progress" && /onnx/.test(p.file || "")) self.postMessage({ type: "progress", value: p.progress || 0 });
+            }});
+            await model(await processor(new Float32Array(16000)));
+            self.postMessage({ type: "loaded", id: m.id });
+          } else if (m.type === "embed") {
+            const out = await model(await processor(m.samples));
+            self.postMessage({ type: "emb", id: m.id, data: Array.from(out.embeddings.data) });
+          }
+        } catch (e) { self.postMessage({ type: "error", id: m.id, message: String((e && e.message) || e) }); }
+      };`;
+    const w = new Worker(URL.createObjectURL(new Blob([src], {type:"text/javascript"})), {type:"module"});
+    w.onmessage = ev => {
+      const m = ev.data;
+      if (m.type === "progress") { $("vmBarFill").style.width = Math.round(m.value) + "%"; return; }
+      const job = this.jobs.get(m.id); if (!job) return; this.jobs.delete(m.id);
+      if (m.type === "error") job.reject(new Error(m.message)); else job.resolve(m.data);
+    };
+    w.onerror = ev => { this.jobs.forEach(j => j.reject(new Error(ev.message || "worker error"))); this.jobs.clear(); };
+    this.worker = w;
+  },
+  ask(msg, transfer){
+    return new Promise((resolve, reject) => {
+      const id = ++this.jobId; this.jobs.set(id, {resolve, reject});
+      this.worker.postMessage(Object.assign({id}, msg), transfer || []);
+    });
+  },
+
+  async load(){
+    if (this.ready || this.loading) return;
+    this.loading = true; $("vmBar").hidden = false;
+    this.status("Getting the voice model ready. The first time it downloads about 100 MB, so use Wi-Fi. After that it works offline.", "loading");
+    try {
+      try { this.startWorker(); await this.ask({type:"load"}); }
+      catch(we) { // background mode not possible on this phone: fall back to the main page
+        try { this.worker && this.worker.terminate(); } catch(_){}
+        this.worker = null; await this.loadHere();
+      }
+      this.ready = true;
+      this.status("Ready. Speakers are detected by voice" + (this.worker ? "" : " (slower mode on this phone)") + ". Tap a name once when that person talks, to teach the app their voice faster.", "on");
+      if (running && stream && this.on) this.startCapture(stream);
+    } catch(e) {
+      this.status("The voice model couldn't load (" + (e && e.message ? e.message.slice(0,80) : "error") + "). Check the internet and tick the box again.", "off");
+      this.on = false; $("autoSpk").checked = false; localStorageSet("auto","0");
+    } finally { this.loading = false; $("vmBar").hidden = true; }
+  },
+
+  async loadHere(){
+      const T = await import(VOICE_LIB);
+      T.env.allowLocalModels = false;
+      this.processor = await T.AutoProcessor.from_pretrained(VOICE_MODEL);
+      this.model = await T.AutoModel.from_pretrained(VOICE_MODEL, { dtype:"q8", progress_callback: p => {
+        if (p.status === "progress" && /onnx/.test(p.file||"")) $("vmBarFill").style.width = Math.round(p.progress||0) + "%";
+      }});
+      await this.embed(new Float32Array(SRATE)); // warm-up
+  },
+
+  async embed(samples){
+    if (this.worker) return norm(await this.ask({type:"embed", samples}, [samples.buffer]));
+    const inputs = await this.processor(samples);
+    const out = await this.model(inputs);
+    return norm(Array.from(out.embeddings.data));
+  },
+
+  startCapture(s){
+    if (!this.ready || this.ctx) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      this.src = this.ctx.createMediaStreamSource(s);
+      this.node = this.ctx.createScriptProcessor(4096, 1, 1);
+      const step = this.ctx.sampleRate / SRATE;
+      this.node.onaudioprocess = ev => {
+        const x = ev.inputBuffer.getChannelData(0);
+        let sq = 0; for (let i=0;i<x.length;i++) sq += x[i]*x[i];
+        if (Math.sqrt(sq/x.length) > 0.02) { this.loud.push(Date.now()); if (this.loud.length > 200) this.loud.shift(); }
+        // resample to 16 kHz (linear) into the ring buffer
+        let pos = this.frac;
+        while (pos < x.length - 1) {
+          const i = Math.floor(pos), f = pos - i;
+          this.ring[this.total % this.ring.length] = x[i]*(1-f) + x[i+1]*f; this.total++; pos += step;
+        }
+        this.frac = pos - (x.length - 1);
+      };
+      this.src.connect(this.node); this.node.connect(this.ctx.destination); // output is silent
+    } catch(e) { this.status("Voice detection couldn't use the microphone on this phone.", "off"); this.ctx = null; }
+  },
+  stopCapture(){
+    try { this.src && this.src.disconnect(); this.node && this.node.disconnect(); this.ctx && this.ctx.close(); } catch(e){}
+    this.ctx = this.src = this.node = null; this.uttStart = null;
+  },
+  heardSpeechSince(t){ return this.loud.filter(x => x > t + 3000).length > 25; },
+  markStart(){ if (this.ctx && this.uttStart === null) this.uttStart = Math.max(0, this.total - Math.round(SRATE*0.6)); },
+  segment(from, to){
+    from = Math.max(from, to - this.ring.length + 1, 0);
+    const out = new Float32Array(Math.max(0, to - from));
+    for (let k=0;k<out.length;k++) out[k] = this.ring[(from + k) % this.ring.length];
+    return out;
+  },
+
+  /* A finished sentence from the live transcript */
+  addUtterance(text){
+    const end = this.total;
+    let start = this.uttStart !== null ? this.uttStart : end - SRATE*3;
+    this.uttStart = null;
+    if (end - start > SRATE*10) start = end - SRATE*10;
+    const seg = this.ctx ? this.segment(start, end) : new Float32Array(0);
+    const now = Date.now();
+    const line = {id:"l"+now+Math.random().toString(36).slice(2,6), t: Math.max(0, Math.floor(elapsed() - seg.length/SRATE)),
+      spk: this.lastSpk || cur.currentSpk, text, pending:true, wall:now};
+    if (!cur.lines.length) $("lines").textContent = "";
+    cur.lines.push(line); $("lines").appendChild(lineNode(line));
+    const box = $("lines"); box.scrollTop = box.scrollHeight;
+    const forced = this.teachId; this.teachId = null;
+    countWords(); save();
+    this.queue = this.queue.then(() => this.assign(line, seg, forced)).catch(err=>{ console.warn("voice assign failed", err); line.pending = false; refreshLine(line); });
+  },
+
+  async assign(line, seg, forced){
+    let rms = 0; for (let i=0;i<seg.length;i++) rms += seg[i]*seg[i]; rms = Math.sqrt(rms/(seg.length||1));
+    let spk = line.spk, unsure = false, changedSpeakers = false;
+    const segLen = seg.length; // (the sound is handed to the background worker, so remember its length)
+    if (seg.length >= SRATE*0.8 && rms > 0.004) {
+      const e = await this.embed(seg);
+      if (!cur.lines.includes(line)) return; // deleted meanwhile
+      this.emb.set(line.id, {sum:e.slice(), n:1});
+      if (forced) spk = forced;
+      else {
+        let best = null, bs = -1;
+        cur.speakers.forEach(s => { if (s.vp) { const v = dot(e, s.vp); if (v > bs) { bs = v; best = s; } } });
+        if (best && bs >= this.thr) spk = best.id;
+        else {
+          // someone remembered from an earlier meeting?
+          let bp = null, ps = -1;
+          this.people.forEach(p => { if (!cur.speakers.some(s=>s.name===p.name)) { const v = dot(e, p.vp); if (v > ps) { ps = v; bp = p; } } });
+          if (bp && ps >= this.thr) { spk = this.newSpeaker(bp.name, bp.vp); changedSpeakers = true; }
+          else if (best && bs >= this.thr - 0.07) { spk = best.id; unsure = true; }
+          else if (segLen >= SRATE*1.5) { spk = this.newSpeaker(null, e); changedSpeakers = true; }
+          else { spk = best ? best.id : spk; unsure = true; }
+        }
+      }
+    }
+    line.spk = spk; line.unsure = unsure; line.pending = false;
+    this.lastSpk = spk; cur.currentSpk = spk;
+    this.mergeIntoPrevious(line);
+    this.relearn(spk);
+    renderSpeakers(); countWords(); save();
+    if (changedSpeakers) toast("New voice: " + spkName(spk) + ". Long-press the name to rename.");
+  },
+
+  newSpeaker(name, vp){
+    // reuse an untouched default chip ("Speaker 2" with no lines and no voice) before adding one
+    const free = !name && cur.speakers.find(s => !s.vp && /^Speaker \d+$/.test(s.name) && !cur.lines.some(l => l.spk === s.id && !l.pending));
+    if (free) { free.vp = vp; return free.id; }
+    const id = Math.max(0, ...cur.speakers.map(s=>s.id)) + 1;
+    cur.speakers.push({id, name: name || "Speaker " + id, vp}); return id;
+  },
+
+  mergeIntoPrevious(line){
+    const i = cur.lines.indexOf(line), prev = cur.lines[i-1];
+    if (prev && !prev.pending && prev.spk === line.spk && prev.wall && line.wall - prev.wall < 9000 && prev.text.length < 400) {
+      prev.text += " " + line.text; prev.wall = line.wall; prev.unsure = prev.unsure && line.unsure;
+      const a = this.emb.get(prev.id), b = this.emb.get(line.id);
+      if (b) { if (a) { a.sum = a.sum.map((x,k)=>x+b.sum[k]); a.n += b.n; } else this.emb.set(prev.id, b); }
+      this.emb.delete(line.id);
+      cur.lines.splice(i, 1);
+      const row = $("lines").querySelector('[data-id="'+line.id+'"]'); row && row.remove();
+      refreshLine(prev);
+    } else refreshLine(line);
+  },
+
+  /* Rebuild each speaker's average voice from the lines labelled with them (also after your corrections) */
+  relearn(onlyId){
+    cur.speakers.forEach(s => {
+      if (onlyId && s.id !== onlyId) return;
+      let acc = null;
+      cur.lines.forEach(l => { const e = this.emb.get(l.id); if (l.spk === s.id && e) acc = acc ? acc.map((x,k)=>x+e.sum[k]) : e.sum.slice(); });
+      if (acc) s.vp = norm(acc).map(x => Math.round(x*1e4)/1e4);
+    });
+  },
+  teach(id){ this.teachId = id; },
+
+  /* Remember named people for future meetings (stored only on this phone) */
+  remember(sp){
+    if (!sp.vp || /^Speaker \d+$/.test(sp.name)) return false;
+    this.people = this.people.filter(p => p.name !== sp.name);
+    this.people.push({name: sp.name, vp: sp.vp});
+    localStorageSet("people", JSON.stringify(this.people));
+    return true;
+  }
+};
+try { voice.people = JSON.parse(localStorageGet("people") || "[]"); } catch(e){ voice.people = []; }
+voice.thr = parseFloat(localStorageGet("thr") || "0.84");
+$("strict").value = voice.thr; $("strictVal").textContent = voice.thr.toFixed(2);
+$("strict").addEventListener("input", () => { voice.thr = parseFloat($("strict").value); $("strictVal").textContent = voice.thr.toFixed(2); localStorageSet("thr", String(voice.thr)); });
+function applyAutoUI(){
+  $("strictRow").hidden = !voice.on;
+  $("spkHead").textContent = voice.on ? "Speakers" : "Who is speaking now?";
+  $("spkHelp").textContent = voice.on
+    ? "Speakers are found automatically. A grey name means it's still checking; '?' means unsure. To teach a voice, tap the person's name while they talk. Long-press a name to rename it."
+    : "Tap the person who starts talking. New lines get their name. Long-press (or double-tap) a name to rename it everywhere.";
+  if (!voice.on) voice.status("Off: you tap who is speaking.", "beta");
+  renderSpeakers();
+}
+$("autoSpk").addEventListener("change", () => {
+  voice.on = $("autoSpk").checked; localStorageSet("auto", voice.on ? "1" : "0");
+  applyAutoUI();
+  if (voice.on) { voice.load(); if (running && !stream) toast("Stop and start the recording again to switch on voice detection."); }
+  else voice.stopCapture();
+});
+
+/* ---------------- transcribe an uploaded recording with Google Gemini ----------------
+   1. The recording is decoded on the phone at 16 kHz and cut into 6-minute parts.
+   2. Each part is sent (as a small WAV) to Gemini with instructions to write every word as spoken.
+   3. Results become transcript lines with real meeting times. Progress is saved after each part,
+      so if the free daily limit is reached you can continue later. */
+const GEM_API = "https://generativelanguage.googleapis.com/v1beta/";
+const PART_SEC = 360, GEM_GAP_MS = 13000;
+const gem = { key: localStorageGet("gemkey") || "", model: localStorageGet("gemmodel") || "", stop:false, busy:false, lastCall:0 };
+
+function gemUI(){
+  $("gemKey").value = gem.key ? "••••••••••••" + gem.key.slice(-4) : "";
+  $("gemKeyState").textContent = gem.key ? "key saved" : "needs a free key";
+  $("gemSetup").open = !gem.key;
+  const job = cur && cur.gemJob;
+  $("gemResume").hidden = !(job && job.done < job.total) || gem.busy;
+  $("gemUseRec").hidden = !(cur && cur.hasAudio) || gem.busy || (job && job.done < job.total);
+  $("gemPick").hidden = gem.busy; $("gemStop").hidden = !gem.busy;
+  if (job && !gem.busy) $("gemStatus").textContent = job.done < job.total ? "Transcribed " + job.done + " of " + job.total + " parts. Tap Continue to finish." : (job.note || "");
+}
+async function gemLoadModels(){
+  const sel = $("gemModel");
+  try {
+    const r = await fetch(GEM_API + "models?pageSize=200", {headers:{"x-goog-api-key": gem.key}});
+    const j = await r.json();
+    if (!r.ok) throw new Error((j.error && j.error.message) || ("HTTP " + r.status));
+    const ok = (j.models||[]).filter(m => (m.supportedGenerationMethods||[]).includes("generateContent")
+      && /gemini/i.test(m.name) && /flash/i.test(m.name) && !/(image|tts|live|embed|audio|dialog|robot|computer|learn)/i.test(m.name));
+    const ver = n => { const v = n.match(/(\d+(?:\.\d+)?)/); return v ? parseFloat(v[1]) : 0; };
+    ok.sort((a,b) => (/lite/i.test(a.name) - /lite/i.test(b.name)) || (/preview|exp/i.test(a.name) - /preview|exp/i.test(b.name)) || (ver(b.name) - ver(a.name)));
+    sel.textContent = "";
+    ok.forEach(m => sel.appendChild(el("option", {value: m.name.replace(/^models\//,"")}, (m.displayName || m.name) + (/lite/i.test(m.name) ? " (higher free limit)" : ""))));
+    if (!ok.length) throw new Error("no suitable model found for this key");
+    if (gem.model && ok.some(m => m.name.endsWith("/" + gem.model))) sel.value = gem.model; else { gem.model = sel.value; localStorageSet("gemmodel", gem.model); }
+    return true;
+  } catch(e) {
+    sel.textContent = ""; sel.appendChild(el("option", {value:""}, "Couldn't check the key"));
+    $("gemStatus").textContent = "The key didn't work: " + e.message + ". Check that you copied the whole key.";
+    return false;
+  }
+}
+$("gemSave").addEventListener("click", async () => {
+  const v = $("gemKey").value.trim();
+  if (!v || v.startsWith("•")) return toast("Paste the key first.");
+  gem.key = v; localStorageSet("gemkey", v);
+  $("gemStatus").textContent = "Checking the key…";
+  if (await gemLoadModels()) { $("gemStatus").textContent = "Key saved. Now choose a recording."; gemUI(); }
+});
+$("gemKey").addEventListener("focus", () => { if ($("gemKey").value.startsWith("•")) $("gemKey").value = ""; });
+$("gemModel").addEventListener("change", () => { gem.model = $("gemModel").value; localStorageSet("gemmodel", gem.model); });
+$("gemPick").addEventListener("click", () => { if (!gem.key) { $("gemSetup").open = true; return toast("Save your free Gemini key first (Setup)."); } $("gemFile").click(); });
+$("gemFile").addEventListener("change", async () => {
+  const f = $("gemFile").files[0]; $("gemFile").value = ""; if (!f) return;
+  if (running) return toast("Stop recording first.");
+  await flush();
+  // a new meeting for this recording, with the file saved inside it (so it can be played and continued later)
+  const m = fresh(); m.title = f.name.replace(/\.[^.]+$/,"").replace(/[_-]+/g," ").slice(0,80);
+  if (f.lastModified) { const d = new Date(f.lastModified); m.date = d.toISOString().slice(0,10); m.time = d.toTimeString().slice(0,5); }
+  m.speakers = []; m.currentSpk = 0;
+  load(m);
+  try { await addChunk(cur.id, 0, f); cur.hasAudio = true; cur.audioMime = f.type || "audio/mp4"; } catch(e) { toast("Couldn't keep a copy of the file on this phone (storage full?)."); }
+  save(); await flush(); renderAudio();
+  gemRun(f);
+});
+let useRecArm = 0;
+$("gemUseRec").addEventListener("click", async () => {
+  if (!gem.key) { $("gemSetup").open = true; return toast("Save your free Gemini key first (Setup)."); }
+  if (cur.lines.length && Date.now() - useRecArm > 3000) { useRecArm = Date.now(); $("gemUseRec").textContent = "Tap again: replaces this transcript"; setTimeout(()=>$("gemUseRec").textContent="Use this meeting's recorded audio", 3000); return; }
+  $("gemUseRec").textContent = "Use this meeting's recorded audio";
+  const chunks = await getChunks(cur.id); if (!chunks.length) return;
+  cur.lines = []; cur.speakers = []; cur.gemJob = null; renderLines(); renderSpeakers();
+  gemRun(new Blob(chunks.map(c=>c.blob), {type: cur.audioMime || "audio/webm"}));
+});
+$("gemResume").addEventListener("click", async () => {
+  const chunks = await getChunks(cur.id); if (!chunks.length) return toast("The recording isn't saved on this phone any more.");
+  gemRun(new Blob(chunks.map(c=>c.blob), {type: cur.audioMime || "audio/webm"}));
+});
+$("gemStop").addEventListener("click", () => { gem.stop = true; $("gemStatus").textContent = "Stopping after this part…"; });
+
+function wavBase64(samples){
+  const n = samples.length, buf = new ArrayBuffer(44 + n*2), v = new DataView(buf);
+  const w = (o, s) => { for (let i=0;i<s.length;i++) v.setUint8(o+i, s.charCodeAt(i)); };
+  w(0,"RIFF"); v.setUint32(4, 36 + n*2, true); w(8,"WAVE"); w(12,"fmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,SRATE,true); v.setUint32(28,SRATE*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); w(36,"data"); v.setUint32(40,n*2,true);
+  for (let i=0;i<n;i++){ const x = Math.max(-1, Math.min(1, samples[i])); v.setInt16(44+i*2, x < 0 ? x*0x8000 : x*0x7fff, true); }
+  return new Promise(res => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1]); r.readAsDataURL(new Blob([buf], {type:"audio/wav"})); });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const parseT = t => { const p = String(t||"0").trim().split(":").map(x=>parseFloat(x)||0); return p.reduce((a,x)=>a*60+x, 0); };
+
+async function gemRun(blob){
+  if (gem.busy) return;
+  if (!gem.model) { await gemLoadModels(); if (!gem.model) return; }
+  gem.busy = true; gem.stop = false; gemUI(); $("gemBar").hidden = false; grabWake();
+  const meeting = cur;
+  try {
+    $("gemStatus").textContent = "Reading the recording on this phone… (keep this screen open)";
+    let audio;
+    try {
+      const ctx = new OfflineAudioContext(1, SRATE, SRATE);
+      audio = await ctx.decodeAudioData(await blob.arrayBuffer());
+    } catch(e) {
+      throw new Error("This file couldn't be read" + (blob.size > 150e6 ? " (it is very large; split it into parts under 1 hour)" : "") + ". Try MP3, M4A or WAV.");
+    }
+    const total = Math.ceil(audio.duration / PART_SEC);
+    meeting.duration = Math.max(meeting.duration||0, audio.duration);
+    if (!meeting.gemJob || meeting.gemJob.total !== total) meeting.gemJob = { done:0, total };
+    const ch = []; for (let c=0;c<audio.numberOfChannels;c++) ch.push(audio.getChannelData(c));
+    for (let part = meeting.gemJob.done; part < total; part++) {
+      if (gem.stop || cur !== meeting) break;
+      const from = part*PART_SEC*SRATE, to = Math.min(audio.length, (part+1)*PART_SEC*SRATE);
+      const mono = new Float32Array(to - from);
+      for (let i=0;i<mono.length;i++){ let s=0; for (const c of ch) s += c[from+i]; mono[i] = s/ch.length; }
+      $("gemBarFill").style.width = Math.round(part/total*100) + "%";
+      const wait = gem.lastCall + GEM_GAP_MS - Date.now();
+      if (wait > 0) { $("gemStatus").textContent = "Part " + (part+1) + " of " + total + ": waiting " + Math.ceil(wait/1000) + " s (free plan speed limit)…"; await sleep(wait); }
+      $("gemStatus").textContent = "Part " + (part+1) + " of " + total + ": Gemini is writing it out…";
+      const items = await gemPart(meeting, await wavBase64(mono), part, total);
+      gemAddLines(meeting, items, part*PART_SEC);
+      meeting.gemJob.done = part + 1; save(); await flush();
+    }
+    if (meeting.gemJob.done >= meeting.gemJob.total) {
+      meeting.gemJob.note = "Done: " + meeting.lines.length + " lines. Check speaker names (long-press to rename), then make the minutes below.";
+      $("gemBarFill").style.width = "100%"; toast("Transcript ready");
+    }
+  } catch(e) {
+    $("gemStatus").textContent = e.message;
+  } finally {
+    gem.busy = false; releaseWake(); $("gemBar").hidden = true; save(); flush();
+    const msg = $("gemStatus").textContent; gemUI(); if (!(cur.gemJob && cur.gemJob.note && cur.gemJob.done >= cur.gemJob.total)) $("gemStatus").textContent = msg;
+  }
+}
+
+async function gemPart(meeting, b64, part, total){
+  const known = meeting.speakers.map(s=>s.name).join(", ") || "none yet";
+  const tail = meeting.lines.slice(-4).map(l => spkName(l.spk) + ": " + l.text).join("\n") || "(this is the start)";
+  const start = fmtH(part*PART_SEC);
+  const prompt = `This is part ${part+1} of ${total} of a recorded office meeting in Kerala (starting at ${start} of the meeting). People speak Malayalam, English, or mixed Malayalam-English (Manglish).
+
+Transcribe EVERYTHING that is said, word for word, as spoken:
+- Write Malayalam words in Malayalam script and English words in English letters, exactly as said. Do not translate. Do not summarise, shorten or skip anything, including short replies ("ശരി", "ok", "yes").
+- Split into speaker turns. Label speakers consistently: use the same labels as earlier parts (${known}); for a new voice use the next "Speaker N". If someone is clearly addressed or introduced by name, you may use that name.
+- "t" is the time (MM:SS) within THIS part where the turn starts.
+- Mark unclear words as (unclear). Ignore silence and background noise.
+
+End of the previous part, for continuity:
+${tail}
+
+Reply only with the JSON array.`;
+  const body = {
+    contents: [{ role:"user", parts: [ { inline_data: { mime_type:"audio/wav", data: b64 } }, { text: prompt } ] }],
+    generationConfig: { responseMimeType:"application/json", responseSchema: { type:"ARRAY", items: { type:"OBJECT",
+      properties: { t:{type:"STRING"}, speaker:{type:"STRING"}, text:{type:"STRING"} }, required:["t","speaker","text"] } } }
+  };
+  for (let attempt = 0; attempt < 4; attempt++) {
+    gem.lastCall = Date.now();
+    let r, j;
+    try {
+      r = await fetch(GEM_API + "models/" + encodeURIComponent(gem.model) + ":generateContent", { method:"POST",
+        headers: {"content-type":"application/json", "x-goog-api-key": gem.key}, body: JSON.stringify(body) });
+      j = await r.json().catch(() => ({}));
+    } catch(e) { if (attempt < 3) { $("gemStatus").textContent = "No internet. Retrying in 20 s…"; await sleep(20000); continue; } throw new Error("No internet connection. Tap Continue when you're back online."); }
+    if (r.ok) {
+      const txt = (((j.candidates||[])[0]||{}).content||{}).parts?.map(p => p.text || "").join("") || "";
+      if (!txt) { const why = ((j.candidates||[])[0]||{}).finishReason || (j.promptFeedback && j.promptFeedback.blockReason) || "empty answer"; if (attempt < 2) continue; throw new Error("Gemini returned no text for part " + (part+1) + " (" + why + "). Tap Continue to try again."); }
+      try { const a = JSON.parse(txt); if (Array.isArray(a)) return a; } catch(e) {}
+      if (attempt < 2) continue;
+      throw new Error("Gemini's answer for part " + (part+1) + " couldn't be read. Tap Continue to try again.");
+    }
+    const msg = (j.error && j.error.message) || ("HTTP " + r.status);
+    if (r.status === 429) {
+      if (/per ?day|daily|PerDay/i.test(msg + JSON.stringify(j.error||{}))) throw new Error("The free daily limit is used up. Tap Continue tomorrow, or choose a Flash-Lite model in Setup and tap Continue.");
+      const d = JSON.stringify(j.error||{}).match(/"retryDelay"\s*:\s*"(\d+)/); const secs = d ? parseInt(d[1]) + 2 : 30;
+      $("gemStatus").textContent = "Free plan speed limit: waiting " + secs + " s…"; await sleep(secs*1000); continue;
+    }
+    if (r.status >= 500 && attempt < 3) { $("gemStatus").textContent = "Gemini is busy. Retrying in 20 s…"; await sleep(20000); continue; }
+    if (r.status === 400 && /api key/i.test(msg) || r.status === 403) throw new Error("Gemini refused the key: " + msg + ". Check the key in Setup.");
+    throw new Error("Gemini error on part " + (part+1) + ": " + msg);
+  }
+  throw new Error("Part " + (part+1) + " failed several times. Tap Continue to try again.");
+}
+
+function gemAddLines(meeting, items, offset){
+  items.forEach(it => {
+    const text = String(it.text||"").trim(); if (!text) return;
+    let name = String(it.speaker||"").trim() || "Speaker 1";
+    let sp = meeting.speakers.find(s => s.name.toLowerCase() === name.toLowerCase());
+    if (!sp) { const id = Math.max(0, ...meeting.speakers.map(s=>s.id)) + 1; sp = {id, name}; meeting.speakers.push(sp); }
+    const t = Math.min(offset + PART_SEC, offset + parseT(it.t));
+    meeting.lines.push({ id:"l"+Date.now()+Math.random().toString(36).slice(2,7), t: Math.floor(t), spk: sp.id, text });
+  });
+  meeting.lines.sort((a,b) => a.t - b.t);
+  if (!meeting.speakers.length) meeting.speakers.push({id:1, name:"Speaker 1"});
+  if (!meeting.speakers.some(s => s.id === meeting.currentSpk)) meeting.currentSpk = meeting.speakers[0].id;
+  if (cur === meeting) { renderSpeakers(); renderLines(); const b = $("lines"); b.scrollTop = b.scrollHeight; }
+}
+
+/* ---------------- audio playback / delete ---------------- */
+let audioUrl = null;
+async function renderAudio(){
+  if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+  const chunks = cur.hasAudio ? await getChunks(cur.id) : [];
+  $("audioRow").hidden = !chunks.length || running;
+  if (!chunks.length) return;
+  audioUrl = URL.createObjectURL(new Blob(chunks.map(c=>c.blob), {type: cur.audioMime || "audio/webm"}));
+  $("player").src = audioUrl;
+}
+$("dlAudio").addEventListener("click", () => {
+  if (!audioUrl) return;
+  const ext = (cur.audioMime||"").includes("mp4") ? "m4a" : "webm";
+  downloadUrl(audioUrl, fileBase() + "-audio." + ext);
+});
+let delArm = 0;
+$("delAudio").addEventListener("click", async () => {
+  if (Date.now() - delArm > 3000) { delArm = Date.now(); $("delAudio").textContent = "Tap again to delete"; setTimeout(()=>$("delAudio").textContent="Delete audio", 3000); return; }
+  await delChunks(cur.id); cur.hasAudio = false; save(); renderAudio(); $("delAudio").textContent = "Delete audio"; toast("Audio deleted. Transcript and minutes kept.");
+});
+
+/* ---------------- minutes via Claude app ---------------- */
+function transcriptText(){
+  return cur.lines.map(l => "[" + fmtTs(l.t) + "] " + spkName(l.spk) + ": " + l.text.trim()).join("\n");
+}
+function buildPrompt(){
+  const people = [...new Set(cur.lines.map(l=>spkName(l.spk)))].join(", ");
+  return `You are preparing formal meeting minutes for VARAA Design Studio, to send to clients or partners.
+
+The transcript below was captured live in a Kerala office meeting. It may be in English, Malayalam (script), or mixed Malayalam-English (Manglish), and speech recognition may have made mistakes. Speaker labels were assigned automatically by voice or by hand and can be wrong: where the conversation clearly shows a different speaker (someone answers a question, people address each other by name, a line contradicts itself), fix the attribution and use real names that are mentioned. Translate everything into clear professional English. Keep names, numbers, amounts, dates and measurements exact. Do not invent anything; if something is unclear write "(unclear)".
+
+Write the minutes in Markdown using exactly this structure:
+
+# VARAA Design Studio
+## Minutes of Meeting: <short meeting title>
+**Date:** ${cur.date || "-"} · **Time:** ${cur.time || "-"} · **Duration:** ${fmtH(cur.duration || 0)} · **Venue:** ${cur.place || "-"}
+**Attendees:** <names>
+
+## Summary
+One paragraph.
+
+## Discussion points
+For each topic: **Topic** [mm:ss] – raised by <name>. Key arguments as bullets, each with who said it.
+
+## Decisions
+Numbered list: decision – made/agreed by <names> [mm:ss].
+
+## Action items
+| # | Task | Responsible | Deadline | Priority | Status | Ref |
+Priority = High/Medium/Low from context; Status = Open unless said otherwise; Ref = [mm:ss].
+
+## Commitments
+Bullets: <person> committed to <what> by <when> [mm:ss].
+
+## Open questions / unresolved issues
+Bullets with [mm:ss].
+
+## Next meeting
+Date/time/place if mentioned, otherwise "Not fixed".
+
+Every point must carry the [mm:ss] timestamp of the transcript line it comes from. Reply with the minutes only.
+
+Meeting title given: ${cur.title || "(none – suggest one)"}
+Speakers in transcript: ${people || "-"}
+
+TRANSCRIPT:
+${transcriptText()}`;
+}
+async function copyText(text){
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch(e){
+    const ta = document.createElement("textarea"); ta.value = text; ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta); ta.select(); let ok=false; try { ok = document.execCommand("copy"); } catch(_){}
+    ta.remove(); return ok;
+  }
+}
+$("copyPrompt").addEventListener("click", async () => {
+  if (!cur.lines.length) return toast("Record or type the transcript first.");
+  await flush();
+  toast(await copyText(buildPrompt()) ? "Copied. Now open Claude and paste." : "Copy was blocked by the browser.");
+});
+$("openClaude").addEventListener("click", () => { window.open("https://claude.ai/new", "_blank", "noopener"); });
+$("minutesIn").addEventListener("input", () => { cur.minutes = $("minutesIn").value; renderMinutes(); save(); });
+
+/* tiny, safe Markdown renderer (text is escaped first) */
+function esc(s){ return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function inline(s){ return esc(s).replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>").replace(/(^|[^*])\*(?!\s)(.+?)\*(?!\*)/g,"$1<em>$2</em>").replace(/`(.+?)`/g,"<code>$1</code>"); }
+function mdToHtml(md){
+  const L = md.replace(/\r/g,"").split("\n"); let h = "", i = 0;
+  while (i < L.length) {
+    const line = L[i];
+    if (/^\s*$/.test(line)) { i++; continue; }
+    let m;
+    if ((m = line.match(/^(#{1,3})\s+(.*)/))) { const n = m[1].length; h += `<h${n}>${inline(m[2])}</h${n}>`; i++; continue; }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { h += "<hr>"; i++; continue; }
+    if (/^\s*\|/.test(line)) {
+      const rows = []; while (i < L.length && /^\s*\|/.test(L[i])) rows.push(L[i++]);
+      const cells = r => r.trim().replace(/^\||\|$/g,"").split("|").map(c=>c.trim());
+      const body = rows.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r));
+      if (!body.length) continue;
+      h += '<div class="tw"><table><thead><tr>' + cells(body[0]).map(c=>"<th>"+inline(c)+"</th>").join("") + "</tr></thead><tbody>";
+      body.slice(1).forEach(r => h += "<tr>" + cells(r).map(c=>"<td>"+inline(c)+"</td>").join("") + "</tr>");
+      h += "</tbody></table></div>"; continue;
+    }
+    if (/^\s*[-*•]\s+/.test(line)) { h += "<ul>"; while (i < L.length && /^\s*[-*•]\s+/.test(L[i])) h += "<li>"+inline(L[i++].replace(/^\s*[-*•]\s+/,""))+"</li>"; h += "</ul>"; continue; }
+    if (/^\s*\d+[.)]\s+/.test(line)) { h += "<ol>"; while (i < L.length && /^\s*\d+[.)]\s+/.test(L[i])) h += "<li>"+inline(L[i++].replace(/^\s*\d+[.)]\s+/,""))+"</li>"; h += "</ol>"; continue; }
+    const para = []; while (i < L.length && L[i].trim() && !/^(#{1,3}\s|\s*\||\s*[-*•]\s|\s*\d+[.)]\s)/.test(L[i])) para.push(inline(L[i++]));
+    h += "<p>" + para.join("<br>") + "</p>";
+  }
+  return h;
+}
+function renderMinutes(){ $("minutesOut").innerHTML = cur.minutes ? mdToHtml(cur.minutes) : ""; }
+
+/* ---------------- exports ---------------- */
+function fileBase(){ return ((cur.title||"meeting").replace(/[^\w\- ]+/g,"").trim().replace(/\s+/g,"-").toLowerCase() || "meeting") + "-" + (cur.date||""); }
+function downloadUrl(url, name){ const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+function exportHtmlBody(){
+  let body = cur.minutes ? mdToHtml(cur.minutes) : "<p>(No minutes yet)</p>";
+  if ($("withTranscript").checked && cur.lines.length) {
+    body += "<hr><h2>Transcript (as spoken)</h2>" + cur.lines.map(l => `<p><span style="color:#666;font-family:monospace">[${fmtTs(l.t)}]</span> <strong>${esc(spkName(l.spk))}:</strong> ${esc(l.text)}</p>`).join("");
+  }
+  return body;
+}
+const docCss = "body{font-family:Calibri,Arial,'Noto Sans Malayalam',sans-serif;font-size:11pt;line-height:1.45;color:#111}h1{font-size:18pt;margin:0 0 4pt}h2{font-size:13pt;margin:14pt 0 4pt;border-bottom:1px solid #999}h3{font-size:11pt}table{border-collapse:collapse;width:100%}th,td{border:1px solid #888;padding:4pt 6pt;text-align:left;vertical-align:top}th{background:#eee}";
+$("wordBtn").addEventListener("click", () => {
+  if (!cur.minutes) return toast("Paste the minutes from Claude first.");
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><title>${esc(cur.title||"Minutes")}</title><style>${docCss}</style></head><body>${exportHtmlBody()}</body></html>`;
+  const url = URL.createObjectURL(new Blob(["﻿", html], {type:"application/msword"}));
+  downloadUrl(url, "minutes-" + fileBase() + ".doc"); setTimeout(()=>URL.revokeObjectURL(url), 5000);
+});
+$("pdfBtn").addEventListener("click", () => {
+  if (!cur.minutes) return toast("Paste the minutes from Claude first.");
+  const pa = $("printArea"); pa.innerHTML = `<style>${docCss}</style><div class="md">${exportHtmlBody()}</div>`;
+  toast("Choose 'Save as PDF' as the printer.");
+  setTimeout(() => window.print(), 300);
+});
+$("copyMin").addEventListener("click", async () => { if (!cur.minutes) return toast("Nothing to copy yet."); toast(await copyText(cur.minutes) ? "Minutes copied" : "Copy blocked"); });
+$("shareBtn").addEventListener("click", async () => {
+  if (!cur.minutes) return toast("Paste the minutes from Claude first.");
+  const text = cur.minutes.replace(/\*\*/g,"*"); // WhatsApp bold style
+  try {
+    if (navigator.share) { await navigator.share({title: cur.title || "Minutes of meeting", text}); }
+    else { await copyText(text); toast("Copied. Paste it into WhatsApp or email."); }
+  } catch(e){ /* viewer cancelled */ }
+});
+
+/* ---------------- past meetings + search ---------------- */
+function renderPast(){
+  const q = $("search").value.trim().toLowerCase();
+  const box = $("past"); box.textContent = "";
+  const list = meetings.slice().sort((a,b)=>b.updated-a.updated).filter(m => {
+    if (!q) return true;
+    return [m.title, m.place, m.minutes, ...(m.speakers||[]).map(s=>s.name), ...(m.lines||[]).map(l=>l.text)].join(" ").toLowerCase().includes(q);
+  });
+  if (!list.length) { box.appendChild(el("div", {class:"empty"}, q ? "No meeting mentions “" + q + "”." : "Saved meetings appear here.")); return; }
+  list.slice(0, 50).forEach(m => {
+    const b = el("button");
+    const t = el("span", {class:"t"}); t.append(el("span", null, (m.id===cur.id ? "● " : "") + (m.title || "Untitled meeting")), el("small", null, (m.date||"") + " · " + fmtH(m.duration||0)));
+    b.appendChild(t);
+    let snip = "";
+    if (q) { const hit = (m.lines||[]).find(l => l.text.toLowerCase().includes(q)); if (hit) snip = "[" + fmtTs(hit.t) + "] " + hit.text; else if ((m.minutes||"").toLowerCase().includes(q)) snip = "Found in minutes"; }
+    else snip = (m.minutes ? "Minutes ready · " : "") + (m.lines||[]).length + " lines";
+    b.appendChild(el("span", {class:"snip"}, snip));
+    b.addEventListener("click", async () => { if (running) return toast("Stop recording first."); await flush(); load(m); window.scrollTo(0,0); });
+    box.appendChild(b);
+  });
+}
+$("search").addEventListener("input", renderPast);
+
+/* ---------------- start ---------------- */
+(async () => {
+  try { meetings = await getAllMeetings() || []; } catch(e){ meetings = []; toast("This browser blocks saving. Don't use private mode."); }
+  meetings.sort((a,b)=>b.updated-a.updated);
+  load(meetings[0] || fresh());
+  if (gem.key) gemLoadModels();
+  if (localStorageGet("auto") === "1") { $("autoSpk").checked = true; voice.on = true; applyAutoUI(); voice.load(); }
+})();
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
